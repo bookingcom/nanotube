@@ -51,6 +51,9 @@ func assertEmptyStreamNames(t testing.TB, s *streamRouter) {
 	}
 }
 
+// Another 500 stream clients binding a known name add zero bytes to its shared name storage.
+//
+//perf:rule
 func TestStreamInputGlobalGrowthSharesPhysicalStorage(t *testing.T) {
 	rs, rw, ms, _ := differentialPipeline(t)
 	s := newStreamRouter(rs, rw, true, zap.NewNop(), ms, 64<<10)
@@ -105,6 +108,9 @@ func TestStreamInputGlobalGrowthFailureReleasesAliasesAndIndex(t *testing.T) {
 	}
 }
 
+// Stream input compiles one shared route for 60 bindings of three spellings of the same canonical name.
+//
+//perf:rule
 func TestStreamInputSharedCanonicalPlansAndLifetime(t *testing.T) {
 	rs, rw, ms, points := differentialPipeline(t)
 	s := newStreamRouter(rs, rw, true, zap.NewNop(), ms)
@@ -301,6 +307,9 @@ func (b *testBoundInput) BindStreamName(name []byte) (*codec.BoundName, bool, er
 	return b.streamRouter.BindStreamName(name)
 }
 
+// Stream input accepts a sender up to its 1 MiB peer dictionary limit without rejecting a frame.
+//
+//perf:rule
 func TestStreamInputSharedAdmitsFullPeerAllowance(t *testing.T) {
 	for _, compact := range []bool{false, true} {
 		t.Run(fmt.Sprint(compact), func(t *testing.T) {
@@ -379,6 +388,9 @@ func TestStreamInputSharedProductionShapeChurn(t *testing.T) {
 	assertEmptyStreamNames(t, streams[0].s)
 }
 
+// A bound stream name entry occupies 80 bytes on a 64-bit build.
+//
+//perf:rule
 func TestStreamInputBoundNameLayout(t *testing.T) {
 	var e streamName
 	if unsafe.Offsetof(e.name) != 0 || unsafe.Sizeof(e) != 80 || unsafe.Offsetof(e.token)%8 != 0 || streamInputCharge(uint64(unsafe.Sizeof(e))) != 80 || streamNameFromBound(&e.name) != &e {

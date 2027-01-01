@@ -69,7 +69,7 @@ Tags are not supported. See [here]](https://github.com/bookingcom/nanotube/issue
 
 ## Design
 
-Design details are in the design [doc](docs/design.md).
+Design details are in the design [doc](docs/design.md). The [performance spec](docs/spec/performance.md) describes the relay budgets checked by tests.
 
 ## OpenTelemetry
 

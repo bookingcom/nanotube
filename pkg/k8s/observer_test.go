@@ -54,6 +54,9 @@ func expectNoCall(t *testing.T, calls <-chan int, why string) {
 	}
 }
 
+// Kubernetes discovery runs one initial scan before the first poll or jitter.
+//
+//perf:rule
 func TestRunObserverFirstScanDoesNotWaitForTick(t *testing.T) {
 	tick, calls, stop, done := startObserver(t, func(int) bool { return false })
 

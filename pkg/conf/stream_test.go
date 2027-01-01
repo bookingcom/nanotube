@@ -42,6 +42,9 @@ func TestStreamConfig(t *testing.T) {
 	}
 }
 
+// Stream output defaults to 4,096 rows or 1 MiB per frame and a 1-second flush period.
+//
+//perf:rule
 func TestStreamDefaults(t *testing.T) {
 	for _, seconds := range []uint32{0, 1, 2} {
 		t.Run(fmt.Sprint(seconds), func(t *testing.T) {

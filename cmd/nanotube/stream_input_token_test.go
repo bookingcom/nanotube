@@ -36,6 +36,9 @@ func (*tokenCaptureHost) Stream(*sync.WaitGroup) {}
 func (*tokenCaptureHost) Stop()                  {}
 func (*tokenCaptureHost) IsAvailable() bool      { return true }
 
+// A bound stream name reuses one retained output token across successive records.
+//
+//perf:rule
 func TestStreamInputTokenSurvivesUncachedPlansAndRelease(t *testing.T) {
 	for _, raw := range []string{"example.shared", ".example..shared."} {
 		for _, compact := range []bool{true, false} {

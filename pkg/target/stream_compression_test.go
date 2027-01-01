@@ -6,6 +6,9 @@ import (
 	"github.com/bookingcom/nanotube/pkg/conf"
 )
 
+// Stream output uses zero plaintext zstd encoders even when plaintext compression is enabled.
+//
+//perf:rule
 func TestStreamIgnoresPlaintextCompression(t *testing.T) {
 	for _, global := range []string{"", "none", "zstd"} {
 		for _, host := range []string{"", "none", "zstd"} {

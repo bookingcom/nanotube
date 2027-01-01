@@ -128,6 +128,9 @@ func TestRouteCacheDifferential(t *testing.T) {
 	}
 }
 
+// The optional route cache stays within its configured 64 KiB budget under unique-name churn.
+//
+//perf:rule
 func TestRouteCacheBoundAndCollisions(t *testing.T) {
 	ms := metrics.New()
 	const limit = 65536

@@ -9,8 +9,14 @@ import (
 	"go.uber.org/zap"
 )
 
+// The relay defaults to a 1 GiB shared output dictionary budget, with at most half reserved for sockets.
+//
+//perf:rule
 func TestRelayDictionaryBudgetShares(t *testing.T) {
 	main := conf.MakeDefault()
+	if main.StreamDictionaryBytes != 1<<30 {
+		t.Fatalf("relay dictionary default: %d bytes", main.StreamDictionaryBytes)
+	}
 	main.TCPInitialConnCheck = false
 	main.StreamDictionaryBytes = 1 << 20
 	cfg := &conf.Clusters{Cluster: []conf.Cluster{{Name: "example", Type: conf.ToallCluster}}}
@@ -47,9 +53,9 @@ func TestRelayDictionaryBudgetShares(t *testing.T) {
 	}
 }
 
-// A store with a large name set (misc: long names over 5 sockets) asks for more
-// than the other stream hosts; its share follows its request instead of the
-// equal split that clamped it to (budget/2)/sockets.
+// Five sockets requesting 128 MiB and 400 requesting 32 MiB receive 128 MiB and 32 MiB respectively under a 32 GiB relay budget.
+//
+//perf:rule
 func TestRelayDictionaryBudgetFollowsRequests(t *testing.T) {
 	const mib = 1 << 20
 	build := func(total int) (big, small int) {
@@ -91,6 +97,9 @@ func TestRelayDictionaryBudgetFollowsRequests(t *testing.T) {
 	}
 }
 
+// An LB or sticky stream output with no configured TCP buffer defaults to a 4 KiB frame target.
+//
+//perf:rule
 func TestRelayPoolStreamBatchMatchesPlaintext(t *testing.T) {
 	for _, kind := range []string{conf.LB, conf.StickyCluster, conf.ToallCluster} {
 		for _, size := range []int{0, 4096, 65536} {

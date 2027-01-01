@@ -36,6 +36,9 @@ func typedTestClusters(t *testing.T) ([]ClusterTarget, []*HostMTCP) {
 	return clusters, hosts
 }
 
+// A typed route stages zero plaintext record objects in stream host queues.
+//
+//perf:rule
 func TestTypedRoutesMatchRegularRoutesFieldsAndAccounting(t *testing.T) {
 	fast, fastHosts := typedTestClusters(t)
 	slow, slowHosts := typedTestClusters(t)
@@ -98,6 +101,9 @@ func TestTypedRoutesMatchRegularRoutesFieldsAndAccounting(t *testing.T) {
 	}
 }
 
+// A two-slot host queue holding one plaintext record admits only one of two incoming typed points.
+//
+//perf:rule
 func TestTypedQueueSharesCapacityFIFOAndClearsOwners(t *testing.T) {
 	q := newRecQueue(2)
 	r := rec.NewTyped([]byte("plain"), 1, 1)

@@ -25,6 +25,9 @@ type gateJitter struct {
 func (s *gateJitter) Seed(int64)   {}
 func (s *gateJitter) Int63() int64 { s.once.Do(func() { close(s.entered) }); <-s.release; return 0 }
 
+// A healthy first TCP dial uses zero reconnect jitter samples, even with jitter enabled.
+//
+//perf:rule
 func TestTCPFirstDialDoesNotWaitForReconnectJitter(t *testing.T) {
 	for _, multi := range []bool{false, true} {
 		t.Run(fmt.Sprint(multi), func(t *testing.T) {

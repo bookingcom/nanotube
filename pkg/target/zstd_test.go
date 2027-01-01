@@ -21,6 +21,9 @@ import (
 	"go.uber.org/zap"
 )
 
+// After warmup, encoding a buffered TCP batch of 100 points into zstd frames needs zero allocations.
+//
+//perf:rule
 func TestZstdBufferReplay(t *testing.T) {
 	cfg := conf.MakeDefault()
 	cfg.TCPOutCompression = "zstd"

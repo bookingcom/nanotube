@@ -1,0 +1,1 @@
+- Maintain runtime KPI rules in `docs/spec/performance.md`; pair each with a Go test whose first doc-comment line is the exact rule and whose comment includes `//perf:rule`, and include a Before / After table in the PR when changing a rule.

@@ -5,6 +5,9 @@ import (
 	"testing"
 )
 
+// TCP input admits at most 256 MiB of pending batches by default.
+//
+//perf:rule
 func TestTCPMainQueueBudgetConfig(t *testing.T) {
 	for _, tc := range []struct {
 		text string
