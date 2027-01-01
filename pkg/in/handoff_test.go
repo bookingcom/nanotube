@@ -70,6 +70,9 @@ func handoffPair(t *testing.T) (*net.UnixConn, *net.UnixConn) {
 	return a, b
 }
 
+// Input handoff does not wait for one blocked predecessor batch flush.
+//
+//perf:rule
 func TestInputHandoffDoesNotWaitForFinalFlush(t *testing.T) {
 	for _, pressure := range []string{"budget", "queue"} {
 		for _, stateBytes := range []uint64{0, 123} {
@@ -415,6 +418,9 @@ func TestReadAheadSpillsWithoutStallingWriter(t *testing.T) {
 	}
 }
 
+// A compressed stream delivers 200 points over one client connection through 12 handoffs.
+//
+//perf:rule
 func TestInputHandoffRepeated(t *testing.T) {
 	cfg := conf.MakeDefault()
 	cfg.MainQueueBatchSize = 0

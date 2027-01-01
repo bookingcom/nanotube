@@ -31,6 +31,9 @@ func TestStreamPlaintextNumericParity(t *testing.T) {
 	}
 }
 
+// A known stream point with short decimal value and timestamp needs zero parsing allocations.
+//
+//perf:rule
 func TestStreamKnownPointParsingAllocations(t *testing.T) {
 	r := &rec.RecBytes{Path: []byte(strings.Repeat("example.prefix.", 15)), Val: []byte("12345.125"), Time: []byte("1700000000.999")}
 	if n := testing.AllocsPerRun(1000, func() {

@@ -13,6 +13,9 @@ import (
 
 func (s *nameShard) sweep() { s.reclaim(s.used, true) }
 
+// An empty 256 MiB shared name table allocates at most 2% of its budget.
+//
+//perf:rule
 func TestSharedTableAllocatesIndexForRetainedNames(t *testing.T) {
 	const budget = 256 << 20
 	table, err := NewNameTable(budget, false)
@@ -501,6 +504,9 @@ func TestSharedNameWideKey(t *testing.T) {
 	}
 }
 
+// A full shared name table advances its eviction cursor zero times across 100 misses while all names are referenced.
+//
+//perf:rule
 func TestSharedTableFullMissAndRecovery(t *testing.T) {
 	for _, full := range []bool{false, true} {
 		table, err := NewNameTable(16<<10, full)

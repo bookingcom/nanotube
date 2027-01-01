@@ -146,6 +146,10 @@ func TestStreamInputRoutingMatchesPlaintext(t *testing.T) {
 func sortPoints(p []routedPoint) {
 	sort.Slice(p, func(i, j int) bool { return fmt.Sprint(p[i]) < fmt.Sprint(p[j]) })
 }
+
+// A known stream ID reuses one compiled route until reset.
+//
+//perf:rule
 func TestStreamInputKnownIDReusesRouteAndResetRebinds(t *testing.T) {
 	rs, rw, ms, points := differentialPipeline(t)
 	s := newStreamRouter(rs, rw, true, zap.NewNop(), ms)

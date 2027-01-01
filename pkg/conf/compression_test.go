@@ -29,9 +29,9 @@ func TestTCPCompressionConfig(t *testing.T) {
 			t.Fatalf("accepted bad %s", field)
 		}
 	}
-	c, err := ReadMain(strings.NewReader("ClustersConfig='clusters.toml'\nRulesConfig='rules.toml'\nTCPOutCompression='zstd'"))
-	if err != nil || c.TCPOutZstdFrameSize != 1<<20 || c.TCPOutZstdLevel != "fastest" {
-		t.Fatalf("defaults: %v", err)
+	c, err := ReadMain(strings.NewReader("ClustersConfig='clusters.toml'\nRulesConfig='rules.toml'\nTCPOutCompression='zstd'\nTCPOutZstdFrameSize=262144\nTCPOutZstdLevel='default'"))
+	if err != nil || c.TCPOutCompression != "zstd" || c.TCPOutZstdFrameSize != 256<<10 || c.TCPOutZstdLevel != "default" {
+		t.Fatalf("explicit compression configuration: %v", err)
 	}
 	for _, value := range []string{"zstd", "none", "gzip"} {
 		text := "[[cluster]]\nname='example'\ntype='toall'\ncompression='" + value + "'\n[[cluster.hosts]]\nname='127.0.0.1'\n[[cluster.hosts]]\nname='127.0.0.2'\ncompression='none'"

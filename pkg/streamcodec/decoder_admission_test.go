@@ -10,6 +10,9 @@ import (
 	"testing"
 )
 
+// A stream client uses zero additional retained bytes for a frame rejected before buffer growth.
+//
+//perf:rule
 func TestDecoderRejectsBufferGrowthBeforeAllocation(t *testing.T) {
 	e := encoder(t, Options{Flags: FlagZstd})
 	add(t, e, "example.one", 1, 2)
@@ -96,6 +99,9 @@ type testNameReference struct{ name []byte }
 
 func (n *testNameReference) StreamName() []byte { return n.name }
 
+// With one shared decoder slot, 32 concurrent stream clients retain zero private zstd contexts.
+//
+//perf:rule
 func TestDecoderPoolConcurrentAndRejectedFrames(t *testing.T) {
 	e := encoder(t, Options{Flags: FlagZstd})
 	add(t, e, "example.one", 1, 2)

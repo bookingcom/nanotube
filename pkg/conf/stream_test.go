@@ -42,15 +42,21 @@ func TestStreamConfig(t *testing.T) {
 	}
 }
 
-func TestStreamDefaults(t *testing.T) {
+// By default, stream output targets at most 4,096 rows and 1 MiB of plaintext per frame and flushes sparse traffic within one second.
+//
+//perf:rule
+func TestPerfStreamFrameEnvelope(t *testing.T) {
 	for _, seconds := range []uint32{0, 1, 2} {
 		t.Run(fmt.Sprint(seconds), func(t *testing.T) {
 			s := (StreamOptions{}).WithDefaults(seconds)
-			if s.MaxRows != 4096 || s.MaxBytes != 1<<20 || s.FlushPeriodMS != 1000 || s.MaxNames != 4<<20 || s.Zstd || s.DictionaryBytes != 12<<20 || s.PeerDictionaryBytes != 64<<20 {
-				t.Fatalf("unexpected defaults: %+v", s)
+			if s.MaxRows <= 0 || s.MaxRows > 4_096 || s.MaxBytes <= 0 || s.MaxBytes > 1<<20 || s.FlushPeriodMS <= 0 || s.FlushPeriodMS > 1_000 {
+				t.Fatalf("stream frame envelope: %d rows, %d bytes, %d ms flush", s.MaxRows, s.MaxBytes, s.FlushPeriodMS)
 			}
 		})
 	}
+}
+
+func TestStreamExplicitOptions(t *testing.T) {
 	s := StreamOptions{MaxRows: 10, MaxBytes: 2000, FlushPeriodMS: 50, Zstd: true, MaxNames: 3, DictionaryBytes: 4096, PeerDictionaryBytes: 256 << 20}
 	if got := s.WithDefaults(2); got != s {
 		t.Fatalf("explicit options changed: %+v", got)

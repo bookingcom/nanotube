@@ -58,6 +58,9 @@ func (w *snapshotWriter) Write(b []byte) (int, error) {
 	return w.Buffer.Write(b)
 }
 
+// A streamed dictionary snapshot with a 4 KiB frame target writes at most 8 KiB at a time.
+//
+//perf:rule
 func TestSnapshotWriterMatchesBufferedSnapshot(t *testing.T) {
 	for _, flags := range []byte{0, FlagZstd} {
 		for _, compact := range []bool{false, true} {

@@ -11,6 +11,9 @@ import (
 	"github.com/dgryski/go-jump"
 )
 
+// For one million names and ten connections per host, stream pinning keeps every host-connection bucket within 25% of its expected load.
+//
+//perf:rule
 func TestStreamHashPinningDistribution(t *testing.T) {
 	const names, connections = 1_000_000, 10
 	s := streamSender{connections: make([]streamConnection, connections)}

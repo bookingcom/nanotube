@@ -36,6 +36,9 @@ func stickyTestCluster(t testing.TB, ports []uint16, limit uint64) (*Cluster, *m
 
 func stickyEndpoint(q *stickyQueue) string { return fmt.Sprint(q.host.target) }
 
+// Adding one healthy sticky host moves zero names between existing hosts.
+//
+//perf:rule
 func TestStickyMembership(t *testing.T) {
 	base, _ := stickyTestCluster(t, []uint16{2001, 2002, 2003, 2004, 2005}, 1000)
 	reordered, _ := stickyTestCluster(t, []uint16{2005, 2003, 2001, 2004, 2002}, 1000)
