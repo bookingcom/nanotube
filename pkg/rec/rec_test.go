@@ -442,24 +442,21 @@ func oldNormalizePath(s []byte) ([]byte, error) {
 	return res, nil
 }
 
-// oldSerialize is the pre-optimisation ParseRec + Serialize pipeline.
-func oldParseSerialize(s []byte, normalize bool) ([]byte, error) {
-	pathStart, pathEnd, valStart, valEnd, timeStart, timeEnd, err := recFields(s)
-	if err != nil {
-		return nil, err
-	}
+// oldSerialize is the pre-optimisation ParseRec + Serialize pipeline after field splitting.
+func oldSerialize(rawPath, value, stamp []byte, normalize bool) ([]byte, error) {
 	var path []byte
 	if normalize {
-		path, err = oldNormalizePath(s[pathStart:pathEnd])
+		var err error
+		path, err = oldNormalizePath(rawPath)
 		if err != nil {
 			return nil, err
 		}
 	} else {
-		path = append(path, s[pathStart:pathEnd]...)
+		path = append(path, rawPath...)
 	}
 	r := RecBytes{Path: path}
-	r.Val = append(r.Val, s[valStart:valEnd]...)
-	r.Time = append(r.Time, s[timeStart:timeEnd]...)
+	r.Val = append(r.Val, value...)
+	r.Time = append(r.Time, stamp...)
 	return r.Serialize(), nil
 }
 
@@ -493,9 +490,14 @@ func TestNormalizationDifferential(t *testing.T) {
 
 func checkParseDifferential(t *testing.T, in []byte) {
 	t.Helper()
+	pathStart, pathEnd, valStart, valEnd, timeStart, timeEnd, fieldsErr := recFields(in)
 	for _, normalize := range []bool{true, false} {
-		want, wantErr := oldParseSerialize(in, normalize)
-		r, gotErr := ParseRec(in, normalize, false, time.Now, zap.NewNop())
+		var want []byte
+		wantErr := fieldsErr
+		if wantErr == nil {
+			want, wantErr = oldSerialize(in[pathStart:pathEnd], in[valStart:valEnd], in[timeStart:timeEnd], normalize)
+		}
+		r, gotErr := ParseRec(in, normalize, false, time.Now, nil)
 		if (wantErr != nil) != (gotErr != nil) {
 			t.Fatalf("ParseRec(%q, %v) err=%v, want err=%v", in, normalize, gotErr, wantErr)
 		}

@@ -8,23 +8,39 @@ import (
 )
 
 func TestRecordBufferMatchesBufferedWriter(t *testing.T) {
+	const pathLimit = 70000
+	const suffix = " 1 100\n"
+	lengths := make([]int, 1000)
+	wireSize := 0
+	for i := range lengths {
+		lengths[i] = (i * 7919) % pathLimit
+		wireSize += lengths[i] + len(suffix)
+	}
+	record := bytes.Repeat([]byte{'x'}, pathLimit+len(suffix))
+	padding := bytes.Repeat([]byte{'x'}, len(suffix))
+	var want, got bytes.Buffer
+	want.Grow(wireSize)
+	got.Grow(wireSize)
 	for _, size := range []int{0, 1, 4096, 65536} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
-			var want, got bytes.Buffer
+			want.Reset()
+			got.Reset()
 			original := bufio.NewWriterSize(&want, size)
 			recovered := newRecordBuffer(size)
-			for i := 0; i < 1000; i++ {
+			for _, length := range lengths {
 				// Include records larger than either configured buffer.
-				record := append(bytes.Repeat([]byte{'x'}, (i*7919)%70000), []byte(" 1 100\n")...)
-				if _, err := original.Write(record); err != nil {
+				line := record[:length+len(suffix)]
+				copy(line[length:], suffix)
+				if _, err := original.Write(line); err != nil {
 					t.Fatal(err)
 				}
-				if recovered.Buffered() > 0 && !recovered.fits(len(record)) {
+				if recovered.Buffered() > 0 && !recovered.fits(len(line)) {
 					if r := recovered.flush(&got); r.err != nil {
 						t.Fatal(r.err)
 					}
 				}
-				recovered.appendRecord(record)
+				recovered.appendRecord(line)
+				copy(line[length:], padding)
 				if recovered.Buffered() >= recovered.size {
 					if r := recovered.flush(&got); r.err != nil {
 						t.Fatal(r.err)

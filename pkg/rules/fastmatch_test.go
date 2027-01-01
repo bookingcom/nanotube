@@ -5,6 +5,7 @@ import (
 	"math/rand"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -64,8 +65,8 @@ func randomRegex(rnd *rand.Rand) string {
 }
 
 func checkMatcher(t *testing.T, re *regexp.Regexp, m *matcher, in []byte) {
-	t.Helper()
 	if got, want := m.Match(in), re.Match(in); got != want {
+		t.Helper()
 		t.Fatalf("regex %q input %q: fast=%v regexp=%v (glob=%v prefix=%q required=%q)",
 			re.String(), in, got, want, m.glob, m.prefix, m.required)
 	}
@@ -94,20 +95,28 @@ func TestMatcherDifferential(t *testing.T) {
 		inputs = append(inputs, randomInput(rnd))
 	}
 
-	compiled := 0
+	compiled := make([]*regexp.Regexp, 0, len(exprs))
 	for _, expr := range exprs {
 		re, err := regexp.Compile(expr)
-		if err != nil {
-			continue
-		}
-		compiled++
-		m := newMatcher(re)
-		for _, in := range inputs {
-			checkMatcher(t, re, &m, in)
+		if err == nil {
+			compiled = append(compiled, re)
 		}
 	}
-	if compiled < 1000 {
-		t.Fatalf("only %d regexps compiled; generator is broken", compiled)
+	if len(compiled) < 1000 {
+		t.Fatalf("only %d regexps compiled; generator is broken", len(compiled))
+	}
+	const shards = 4
+	for shard := range shards {
+		t.Run(strconv.Itoa(shard), func(t *testing.T) {
+			t.Parallel()
+			for i := shard; i < len(compiled); i += shards {
+				re := compiled[i]
+				m := newMatcher(re)
+				for _, in := range inputs {
+					checkMatcher(t, re, &m, in)
+				}
+			}
+		})
 	}
 }
 
