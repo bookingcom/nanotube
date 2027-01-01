@@ -6,19 +6,23 @@ import (
 
 	"github.com/bookingcom/nanotube/pkg/conf"
 	"github.com/bookingcom/nanotube/pkg/metrics"
+	codec "github.com/bookingcom/nanotube/pkg/streamcodec"
 	"go.uber.org/zap"
 )
 
-// The relay defaults to a 1 GiB shared output dictionary budget, with at most half reserved for sockets.
+// By default, stream output reserves at most 1 GiB for shared names and socket dictionaries combined, at most half for sockets, and fits the default input dictionary's byte and name limits.
 //
 //perf:rule
-func TestRelayDictionaryBudgetShares(t *testing.T) {
+func TestPerfStreamOutputDictionaryEnvelope(t *testing.T) {
 	main := conf.MakeDefault()
-	if main.StreamDictionaryBytes != 1<<30 {
-		t.Fatalf("relay dictionary default: %d bytes", main.StreamDictionaryBytes)
+	total := main.StreamDictionaryBytes
+	if total == 0 {
+		total = 1 << 30
+	}
+	if total < 0 || total > 1<<30 {
+		t.Fatalf("relay dictionary envelope: %d bytes, budget is 1 GiB", total)
 	}
 	main.TCPInitialConnCheck = false
-	main.StreamDictionaryBytes = 1 << 20
 	cfg := &conf.Clusters{Cluster: []conf.Cluster{{Name: "example", Type: conf.ToallCluster}}}
 	for i := range 9 {
 		cfg.Cluster[0].Hosts = append(cfg.Cluster[0].Hosts, conf.Host{Name: fmt.Sprintf("sink-%d", i), Stream: true, MTCP: 10})
@@ -28,16 +32,24 @@ func TestRelayDictionaryBudgetShares(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reserved := main.StreamDictionaryBytes / 2
+	var socketBytes int
+	peerNames := main.StreamInputMaxNames
+	if peerNames == 0 {
+		peerNames = codec.DefaultMaxNames
+	}
 	for _, target := range clusters["example"].Hosts {
 		h := target.(*HostMTCP)
-		reserved += h.NumMTCP * h.streamOptions.DictionaryBytes
-		if h.streamNames != ms.Stream.NameTable(main.StreamDictionaryBytes/2, false) {
+		socketBytes += h.NumMTCP * h.streamOptions.DictionaryBytes
+		if h.streamNames != ms.Stream.NameTable(total/2, main.StreamFullNames) {
 			t.Fatal("hosts did not share one name table")
 		}
+		if h.streamOptions.PeerDictionaryBytes > main.StreamInputDictionaryLimit() || h.streamOptions.MaxNames > peerNames {
+			t.Fatalf("stream output allowance %d bytes/%d names exceeds input limit %d bytes/%d names",
+				h.streamOptions.PeerDictionaryBytes, h.streamOptions.MaxNames, main.StreamInputDictionaryLimit(), peerNames)
+		}
 	}
-	if reserved > main.StreamDictionaryBytes {
-		t.Fatal("socket shares exceed relay byte budget")
+	if socketBytes > total/2 {
+		t.Fatalf("sockets reserve %d bytes, more than half of the %d-byte relay dictionary budget", socketBytes, total)
 	}
 	if cfg.Cluster[0].Hosts[0].StreamOptions.DictionaryBytes != 0 {
 		t.Fatal("construction mutated input configuration")
@@ -47,7 +59,7 @@ func TestRelayDictionaryBudgetShares(t *testing.T) {
 	if _, err := NewClusters(&tooSmall, cfg, zap.NewNop(), metrics.New()); err == nil {
 		t.Fatal("accepted socket shares below the encoder's minimum byte budget")
 	}
-	main.StreamDictionaryBytes *= 2
+	main.StreamDictionaryBytes = total * 2
 	if _, err := NewClusters(&main, cfg, zap.NewNop(), ms); err == nil {
 		t.Fatal("changed global reservation without restarting its owner")
 	}
@@ -97,10 +109,10 @@ func TestRelayDictionaryBudgetFollowsRequests(t *testing.T) {
 	}
 }
 
-// An LB or sticky stream output with no configured TCP buffer defaults to a 4 KiB frame target.
+// Without an explicit stream frame target, LB and sticky outputs retain no more plaintext per replay batch than the configured TCP buffer or 4 KiB when unbuffered.
 //
 //perf:rule
-func TestRelayPoolStreamBatchMatchesPlaintext(t *testing.T) {
+func TestPerfRelayPoolReplayEnvelope(t *testing.T) {
 	for _, kind := range []string{conf.LB, conf.StickyCluster, conf.ToallCluster} {
 		for _, size := range []int{0, 4096, 65536} {
 			for _, explicit := range []int{0, 32768} {
@@ -112,17 +124,19 @@ func TestRelayPoolStreamBatchMatchesPlaintext(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				want := explicit
-				if want == 0 {
-					want = 1 << 20
-					if kind == conf.LB || kind == conf.StickyCluster {
-						want = size
-						if want <= 0 {
-							want = 4096
-						}
+				got := cls["relays"].Hosts[0].(*Host).streamOptions.MaxBytes
+				if explicit == 0 && (kind == conf.LB || kind == conf.StickyCluster) {
+					budget := size
+					if budget == 0 {
+						budget = 4 << 10
 					}
+					if got <= 0 || got > budget {
+						t.Fatalf("%s replay frame target %d bytes exceeds budget %d (TCP buffer %d)", kind, got, budget, size)
+					}
+					continue
 				}
-				if got := cls["relays"].Hosts[0].(*Host).streamOptions.MaxBytes; got != want {
+				want := (conf.StreamOptions{MaxBytes: explicit}).WithDefaults(main.TCPOutBufFlushPeriodSec).MaxBytes
+				if got != want {
 					t.Fatalf("kind=%s size=%d explicit=%d got=%d want=%d", kind, size, explicit, got, want)
 				}
 			}

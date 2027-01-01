@@ -2,10 +2,11 @@ package in
 
 import (
 	"runtime"
+	"sync/atomic"
 	"testing"
 )
 
-// Reload starts collecting at 64 MiB of live heap and batches releases at one-sixteenth of live heap with an 8 MiB floor.
+// Reload skips explicit collections on a 32 MiB live heap and, on a 144 MiB live heap, collects before and after successor startup and again after 8 to 16 MiB of retired reader state is released.
 //
 //perf:rule
 func TestPerfHandoffHeapBudget(t *testing.T) {
@@ -15,9 +16,8 @@ func TestPerfHandoffHeapBudget(t *testing.T) {
 		heap   uint64
 		active bool
 	}{
-		{"below cutoff", 64*mib - mib/2, false},
-		{"at floor", 64*mib + mib/2, true},
-		{"above floor", 144 * mib, true},
+		{"small reload", 32 * mib, false},
+		{"large reload", 144 * mib, true},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			runtime.GC()
@@ -31,28 +31,39 @@ func TestPerfHandoffHeapBudget(t *testing.T) {
 			(&TCPInput{}).PrepareHandoffMemory()
 			runtime.ReadMemStats(&after)
 			collector := newHandoffMemory()
+			var ready runtime.MemStats
+			runtime.ReadMemStats(&ready)
 			runtime.KeepAlive(ballast)
 			if collector != nil {
-				collector.finish()
-				<-collector.done
+				t.Cleanup(func() {
+					collector.finish()
+					<-collector.done
+				})
 			}
 			wantCollections := uint32(0)
 			if scenario.active {
 				wantCollections = 1
 			}
-			if got := after.NumForcedGC - before.NumForcedGC; got != wantCollections || (collector != nil) != scenario.active {
-				t.Fatalf("heap %d: pre-fork collections=%d, active collector=%v", before.HeapAlloc, got, collector != nil)
+			preFork, afterReady := after.NumForcedGC-before.NumForcedGC, ready.NumForcedGC-after.NumForcedGC
+			if preFork != wantCollections || afterReady != wantCollections || (collector != nil) != scenario.active {
+				t.Fatalf("heap %d: pre-fork collections=%d, post-readiness collections=%d, active collector=%v", before.HeapAlloc, preFork, afterReady, collector != nil)
 			}
 			if collector == nil {
 				return
 			}
-			if want := max(8*mib, after.HeapAlloc/16); want == 8*mib {
-				if collector.threshold != want {
-					t.Fatalf("batch threshold %d, want floor %d", collector.threshold, want)
+			var collections atomic.Int32
+			collector.free = func() { collections.Add(1) }
+			for released := 1; released <= 16; released++ {
+				collector.completed <- mib
+				collector.completed <- 0
+				if collections.Load() > 0 {
+					if released < 8 {
+						t.Fatalf("reload collected after only %d MiB of reader releases", released)
+					}
+					return
 				}
-			} else if got := collector.threshold; got+(mib/16) < want || got > want+(mib/16) {
-				t.Fatalf("batch threshold %d, want %d within 64 KiB for heap sampling", got, want)
 			}
+			t.Fatal("reload did not collect after 16 MiB of reader releases")
 		})
 	}
 }

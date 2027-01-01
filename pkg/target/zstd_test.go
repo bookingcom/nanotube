@@ -21,6 +21,35 @@ import (
 	"go.uber.org/zap"
 )
 
+// Default plaintext TCP compression sends a 1 MiB batch of repeated points in at most four writes and at most half the plaintext byte count.
+//
+//perf:rule
+func TestPerfTCPCompressionWireBudget(t *testing.T) {
+	cfg := tcpCompressionConfig(conf.MakeDefault(), conf.Host{Compression: "zstd"})
+	buffer := newRecordBuffer(cfg.TCPOutBufSize)
+	buffer.configureCompression(cfg)
+	const batchBytes = 1 << 20
+	plain := bytes.Repeat([]byte("metric.sum 1 42\n"), batchBytes/16)
+	buffer.appendRecord(plain)
+	wire := &perfCountingTCP{faultTCPConn: faultTCPConn{prefix: batchBytes}}
+	result := buffer.flush(wire)
+	if result.err != nil {
+		t.Fatal(result.err)
+	}
+	if wire.writes < 1 || wire.writes > 4 || wire.wire.Len() > len(plain)/2 {
+		t.Fatalf("compressed batch used %d writes and %d bytes, want at most 4 writes and %d bytes", wire.writes, wire.wire.Len(), len(plain)/2)
+	}
+	decoder, err := zstd.NewReader(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer decoder.Close()
+	decoded, err := decoder.DecodeAll(wire.wire.Bytes(), nil)
+	if err != nil || !bytes.Equal(decoded, plain) {
+		t.Fatalf("compressed batch did not round-trip: %v", err)
+	}
+}
+
 // After warmup, encoding a buffered TCP batch of 100 points into zstd frames needs zero allocations.
 //
 //perf:rule

@@ -1,10 +1,16 @@
 package target
 
 import (
+	"math/rand"
+	"net"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/bookingcom/nanotube/pkg/conf"
+	"github.com/bookingcom/nanotube/pkg/metrics"
 	"github.com/bookingcom/nanotube/pkg/rec"
+	"go.uber.org/zap"
 )
 
 // A drained plaintext host queue holds at most four reusable chunks of 256 records each.
@@ -69,5 +75,61 @@ func TestPerfTCPBatchWrites(t *testing.T) {
 		if conn.writes != 1 || conn.deadlines != 1 || conn.wire.String() != "example.metric 1 2\nexample.metric 1 2\n" {
 			t.Fatalf("multi=%v: flushed %d writes and %d deadlines, wire %q", multi, conn.writes, conn.deadlines, conn.wire.String())
 		}
+	}
+}
+
+func perfLoopbackHost(t *testing.T) conf.Host {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	return conf.Host{Name: "127.0.0.1", Port: uint16(listener.Addr().(*net.TCPAddr).Port)}
+}
+
+// With TCP reconnect jitter enabled, the first warm retry can be spread across at least 100 ms and adds no more than 400 ms of delay.
+//
+//perf:rule
+func TestPerfReconnectJitterEnvelope(t *testing.T) {
+	endpoint := perfLoopbackHost(t)
+	synctest.Test(t, func(t *testing.T) {
+		cfg := conf.MakeDefault()
+		cfg.TCPInitialConnCheck = false
+		cfg.TargetConnectionJitter = true
+		host := NewHostTCP("test", cfg, endpoint, zap.NewNop(), metrics.New())
+		host.rnd = rand.New(rand.NewSource(1))
+		host.Conn.attempted = true
+		shortest, longest := time.Duration(1<<63-1), time.Duration(0)
+		for range 16 {
+			start := time.Now()
+			host.ensureConnection()
+			delay := time.Since(start)
+			shortest, longest = min(shortest, delay), max(longest, delay)
+			if err := host.Conn.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if longest-shortest < 100*time.Millisecond || longest > 400*time.Millisecond {
+			t.Fatalf("warm retry delays spanned %s to %s, want at least 100 ms of spread and no delay over 400 ms", shortest, longest)
+		}
+	})
+}
+
+// With default TCP output settings, reusing a healthy connection after 24 hours idle makes no new dial.
+//
+//perf:rule
+func TestPerfTCPIdleReuse(t *testing.T) {
+	cfg := conf.MakeDefault()
+	cfg.TCPInitialConnCheck = false
+	endpoint := perfLoopbackHost(t)
+	host := NewHostTCP("test", cfg, endpoint, zap.NewNop(), metrics.New())
+	defer host.Conn.Close()
+	conn := &faultTCPConn{}
+	host.Conn.New(conn, cfg.TCPOutBufSize)
+	host.Conn.LastConnUse = time.Now().Add(-24 * time.Hour)
+	host.keepConnectionFresh()
+	if conn.closed || host.Conn.Conn != conn {
+		t.Fatal("default TCP output redialed a healthy connection after 24 hours idle")
 	}
 }

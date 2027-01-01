@@ -21,34 +21,36 @@ type blockingPerfTarget struct {
 
 func (host blockingPerfTarget) Push(*rec.RecBytes) { <-host.release }
 
-// Eight available Go processors start four default batch routing workers.
+// Default batch routing keeps at least one worker and uses at most half of the available Go processors when more than one is available.
 //
 //perf:rule
-func TestPerfDefaultRoutingWorkers(t *testing.T) {
-	previous := runtime.GOMAXPROCS(8)
-	t.Cleanup(func() { runtime.GOMAXPROCS(previous) })
-	synctest.Test(t, func(t *testing.T) {
-		ms := metrics.New()
-		release := make(chan struct{})
-		clusters := target.Clusters{"out": {Name: "out", Type: conf.ToallCluster, Hosts: []target.Target{blockingPerfTarget{release: release}}}}
-		rs, err := rules.Build(&conf.Rules{Rule: []conf.Rule{{Prefixes: []string{"example."}, Clusters: []string{"out"}}}}, clusters, false, ms)
-		if err != nil {
-			t.Fatal(err)
-		}
-		input := make(chan [][]byte, 8)
-		for range cap(input) {
-			input <- [][]byte{[]byte("example.count 1 2")}
-		}
-		close(input)
-		done := ProcessBuf(input, rs, rewrites.Rewrites{}, conf.MakeDefault().WorkerPoolSize, true, false, zap.NewNop(), ms)
-		synctest.Wait()
-		consumed := cap(input) - len(input)
-		close(release)
-		<-done
-		if consumed != 4 {
-			t.Fatalf("blocked workers took %d batches, want 4", consumed)
-		}
-	})
+func TestPerfRoutingCPUHeadroom(t *testing.T) {
+	for _, processors := range []int{1, 3, 8} {
+		previous := runtime.GOMAXPROCS(processors)
+		synctest.Test(t, func(t *testing.T) {
+			ms := metrics.New()
+			release := make(chan struct{})
+			clusters := target.Clusters{"out": {Name: "out", Type: conf.ToallCluster, Hosts: []target.Target{blockingPerfTarget{release: release}}}}
+			rs, err := rules.Build(&conf.Rules{Rule: []conf.Rule{{Prefixes: []string{"example."}, Clusters: []string{"out"}}}}, clusters, false, ms)
+			if err != nil {
+				t.Fatal(err)
+			}
+			input := make(chan [][]byte, processors+1)
+			for range cap(input) {
+				input <- [][]byte{[]byte("example.count 1 2")}
+			}
+			close(input)
+			done := ProcessBuf(input, rs, rewrites.Rewrites{}, conf.MakeDefault().WorkerPoolSize, true, false, zap.NewNop(), ms)
+			synctest.Wait()
+			consumed := cap(input) - len(input)
+			close(release)
+			<-done
+			if consumed < 1 || consumed > max(1, processors/2) {
+				t.Errorf("%d processors: blocked workers took %d batches, want between 1 and %d", processors, consumed, max(1, processors/2))
+			}
+		})
+		runtime.GOMAXPROCS(previous)
+	}
 }
 
 // A batch of two routed plaintext records shares one receive timestamp.

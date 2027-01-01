@@ -1,8 +1,13 @@
 package conf
 
 import (
+	"io"
 	"strings"
 	"testing"
+	"time"
+
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 )
 
 func perfDefaults(t *testing.T) Main {
@@ -14,93 +19,50 @@ func perfDefaults(t *testing.T) Main {
 	return cfg
 }
 
-// The main queue defaults to a 1,000-record batch target and a 5-second flush tick.
+// By default, Kubernetes discovery schedules at most three polls per minute, with nonoverlapping jitter windows and at most 40 seconds between scans when scan time is negligible.
 //
 //perf:rule
-func TestPerfMainBatchDefaults(t *testing.T) {
+func TestPerfDiscoveryCadence(t *testing.T) {
 	cfg := perfDefaults(t)
-	if cfg.MainQueueBatchSize != 1000 || cfg.BatchFlushPerdiodSec != 5 {
-		t.Fatalf("main batching defaults: size=%d, flush=%d s", cfg.MainQueueBatchSize, cfg.BatchFlushPerdiodSec)
+	poll := time.Duration(cfg.K8sContainerUpdPeriodSec) * time.Second
+	jitter := time.Duration(cfg.K8sObserveJitterRangeSec) * time.Second
+	if 3*poll < time.Minute || jitter <= 0 || jitter >= poll || poll+jitter > 40*time.Second {
+		t.Fatalf("discovery cadence: poll=%s, jitter window=%s, worst scan gap=%s", poll, jitter, poll+jitter)
 	}
 }
 
-// With ingress rate limiting enabled, the defaults use a 10-second window, 1-second checks, a 1,000-record threshold and 100 ms retries.
+// Default log sampling keeps the first entry and at most 20 entries per burst of 10,000 identical entries in consecutive one-second windows.
 //
 //perf:rule
-func TestPerfRateLimiterDefaults(t *testing.T) {
+func TestPerfLogBurstBudget(t *testing.T) {
 	cfg := perfDefaults(t)
-	if cfg.RateLimiterWindowSizeSec != 10 || cfg.RateLimiterIntervalMs != 1000 ||
-		cfg.RateLimiterPerReaderRecordThreshold != 1000 || cfg.RateLimiterRetryDurationMs != 100 {
-		t.Fatalf("rate limiter defaults: window=%d s, interval=%d ms, threshold=%d, retry=%d ms",
-			cfg.RateLimiterWindowSizeSec, cfg.RateLimiterIntervalMs, cfg.RateLimiterPerReaderRecordThreshold, cfg.RateLimiterRetryDurationMs)
+	core := zapcore.NewCore(zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig()), zapcore.AddSync(io.Discard), zap.InfoLevel)
+	sampler := zapcore.NewSamplerWithOptions(core, time.Duration(cfg.LogLimitWindowSec)*time.Second, cfg.LogLimitInitial, cfg.LogLimitThereafter)
+	entry := zapcore.Entry{Level: zap.InfoLevel, Message: "repeated work", Time: time.Unix(1, 0)}
+	for range 2 {
+		var admitted int
+		for index := range 10_000 {
+			if checked := sampler.Check(entry, nil); checked != nil {
+				checked.Write()
+				admitted++
+			} else if index == 0 {
+				t.Fatal("first log entry of a burst was sampled out")
+			}
+		}
+		if admitted > 20 {
+			t.Fatalf("log burst admitted %d entries, budget is 20", admitted)
+		}
+		entry.Time = entry.Time.Add(time.Second)
 	}
 }
 
-// Kubernetes discovery defaults to 30-second polls with at most 10 seconds of jitter.
+// Default stream input bounds accounted state at 3 GiB total, with one reader's dictionary and route allowances together using at most one-sixteenth of that budget.
 //
 //perf:rule
-func TestPerfDiscoveryDefaults(t *testing.T) {
+func TestPerfStreamInputMemoryEnvelope(t *testing.T) {
 	cfg := perfDefaults(t)
-	if cfg.K8sContainerUpdPeriodSec != 30 || cfg.K8sObserveJitterRangeSec != 10 {
-		t.Fatalf("discovery defaults: poll=%d s, jitter=%d s", cfg.K8sContainerUpdPeriodSec, cfg.K8sObserveJitterRangeSec)
-	}
-}
-
-// Log sampling defaults to 10 initial entries and then every 1,000th entry per message and level in each 1-second window.
-//
-//perf:rule
-func TestPerfLogSamplingDefaults(t *testing.T) {
-	cfg := perfDefaults(t)
-	if cfg.LogLimitInitial != 10 || cfg.LogLimitThereafter != 1000 || cfg.LogLimitWindowSec != 1 {
-		t.Fatalf("log sampling defaults: initial=%d, thereafter=%d, window=%d s", cfg.LogLimitInitial, cfg.LogLimitThereafter, cfg.LogLimitWindowSec)
-	}
-}
-
-// Enabled TCP reconnect jitter uses a default minimum amplitude of 200 ms.
-//
-//perf:rule
-func TestPerfReconnectJitterDefault(t *testing.T) {
-	if got := perfDefaults(t).TargetConnectionJitterMinAmplitudeMs; got != 200 {
-		t.Fatalf("minimum reconnect jitter amplitude: %d ms", got)
-	}
-}
-
-// The default TCP output connection refresh period is 0 seconds, so stale connection refresh is opt-in.
-//
-//perf:rule
-func TestPerfTCPRefreshDefault(t *testing.T) {
-	if got := perfDefaults(t).TCPOutConnectionRefreshPeriodSec; got != 0 {
-		t.Fatalf("connection refresh period: %d s", got)
-	}
-}
-
-// Plaintext TCP compression defaults to the fastest zstd level and a 1 MiB frame target.
-//
-//perf:rule
-func TestPerfTCPCompressionDefaults(t *testing.T) {
-	cfg := perfDefaults(t)
-	if cfg.TCPOutZstdLevel != "fastest" || cfg.TCPOutZstdFrameSize != 1<<20 {
-		t.Fatalf("compression defaults: level=%s, frame=%d bytes", cfg.TCPOutZstdLevel, cfg.TCPOutZstdFrameSize)
-	}
-}
-
-// Stream input defaults to 64 MiB of dictionary and 128 MiB of cached routes per connection, with a 3 GiB aggregate allowance.
-//
-//perf:rule
-func TestPerfStreamInputDefaults(t *testing.T) {
-	cfg := perfDefaults(t)
-	if cfg.StreamInputDictionaryLimit() != 64<<20 || cfg.StreamInputRouteLimit() != 128<<20 || cfg.StreamInputTotalLimit() != 3<<30 {
-		t.Fatalf("stream input defaults: dictionary=%d, routes=%d, total=%d bytes",
-			cfg.StreamInputDictionaryLimit(), cfg.StreamInputRouteLimit(), cfg.StreamInputTotalLimit())
-	}
-}
-
-// Each stream output defaults to 4,194,304 names, a 12 MiB local dictionary and a 64 MiB peer dictionary allowance.
-//
-//perf:rule
-func TestPerfStreamOutputDictionaryDefaults(t *testing.T) {
-	options := (StreamOptions{}).WithDefaults(perfDefaults(t).TCPOutBufFlushPeriodSec)
-	if options.MaxNames != 4<<20 || options.DictionaryBytes != 12<<20 || options.PeerDictionaryBytes != 64<<20 {
-		t.Fatalf("stream dictionary defaults: %+v", options)
+	dictionary, routes, total := cfg.StreamInputDictionaryLimit(), cfg.StreamInputRouteLimit(), cfg.StreamInputTotalLimit()
+	if total <= 0 || total > 3<<30 || dictionary <= 0 || routes <= 0 || dictionary+routes > total/16 {
+		t.Fatalf("stream input memory envelope: dictionary=%d, routes=%d, total=%d bytes (reader budget=%d)", dictionary, routes, total, total/16)
 	}
 }

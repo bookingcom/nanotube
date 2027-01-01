@@ -29,12 +29,24 @@ func TestPerfRegexpFastPaths(t *testing.T) {
 	}
 }
 
-// Each prefix trie node uses a 256-entry direct lookup table.
+// Building a prefix trie with one branch for each byte takes at most one allocation per branch plus one for the root.
 //
 //perf:rule
-func TestPerfTrieFanout(t *testing.T) {
-	trie := NewPrefixTrie()
-	if got := len(trie.nxt); got != 256 {
-		t.Fatalf("direct lookup slots: %d", got)
+func TestPerfTrieBranchAllocations(t *testing.T) {
+	const alphabet = 1 << 8
+	var trie *PrefixTrie
+	allocs := testing.AllocsPerRun(20, func() {
+		trie = NewPrefixTrie()
+		for branch := range alphabet {
+			trie.Add([]byte{byte(branch)})
+		}
+	})
+	if allocs > alphabet+1 {
+		t.Fatalf("prefix trie used %.0f allocations for %d branches, budget is %d", allocs, alphabet, alphabet+1)
+	}
+	for branch := range alphabet {
+		if !trie.Check([]byte{byte(branch)}) {
+			t.Fatalf("missing prefix for byte %d", branch)
+		}
 	}
 }

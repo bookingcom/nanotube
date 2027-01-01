@@ -16,6 +16,47 @@ import (
 	"go.uber.org/zap"
 )
 
+// By default, the main queue delivers a burst of 2,000 records in at most two batches and flushes a lone record within five seconds.
+//
+//perf:rule
+func TestPerfMainQueueBatching(t *testing.T) {
+	cfg := conf.MakeDefault()
+	const burstSize = 2_000
+	point := []byte("example.metric 1 2")
+	queue := make(chan [][]byte, burstSize)
+	batch := NewBatchChan(queue, int(cfg.MainQueueBatchSize), int(cfg.BatchFlushPerdiodSec), metrics.New())
+	for range burstSize {
+		batch.Push(point)
+	}
+	batch.Close()
+	close(queue)
+	var records, batches int
+	for delivered := range queue {
+		records += len(delivered)
+		batches++
+	}
+	if records != burstSize || batches > 2 {
+		t.Errorf("main queue delivered %d records in %d batches, want %d in at most two batches", records, batches, burstSize)
+	}
+
+	synctest.Test(t, func(t *testing.T) {
+		queue := make(chan [][]byte, 1)
+		batch := NewBatchChan(queue, int(cfg.MainQueueBatchSize), int(cfg.BatchFlushPerdiodSec), metrics.New())
+		defer batch.Close()
+		batch.Push(point)
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		select {
+		case delivered := <-queue:
+			if len(delivered) != 1 || string(delivered[0]) != string(point) {
+				t.Fatalf("unexpected sparse batch: %q", delivered)
+			}
+		default:
+			t.Fatal("main queue did not flush a lone record within five seconds")
+		}
+	})
+}
+
 // Copying 128 short input lines into a fresh 64 KiB arena needs one allocation.
 //
 //perf:rule
@@ -70,6 +111,39 @@ type perfCountingWindow struct {
 }
 
 func (window *perfCountingWindow) Sync(time.Time) { window.checks++ }
+
+// With default ingress rate limiting enabled, a 4,096-point TCP burst before the first tick makes one to five limiter calls, the accounting window spans at least five periodic checks, and denied readers retry at most ten times per second.
+//
+//perf:rule
+func TestPerfIngressLimiterWorkBudget(t *testing.T) {
+	cfg := conf.MakeDefault()
+	windowSize := time.Duration(cfg.RateLimiterWindowSizeSec) * time.Second
+	interval := time.Duration(cfg.RateLimiterIntervalMs) * time.Millisecond
+	retry := time.Duration(cfg.RateLimiterRetryDurationMs) * time.Millisecond
+	if interval <= 0 || windowSize/interval < 5 || retry < time.Second/10 {
+		t.Fatalf("limiter budget: window=%s, check interval=%s, retry interval=%s", windowSize, interval, retry)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		const burstSize = 4_096
+		socket := &perfInputSocket{data: strings.NewReader(strings.Repeat("example.metric 1 2\n", burstSize))}
+		var window perfCountingWindow
+		limiter, stop := slidingwindow.NewLimiter(windowSize, burstSize, func() (slidingwindow.Window, slidingwindow.StopFunc) {
+			return &window, func() {}
+		})
+		defer stop()
+		limits := []*ratelimiter.SlidingWindow{{Limiter: limiter}}
+		queue := make(chan [][]byte, burstSize)
+		scanInput(&inputConn{Conn: socket, input: &TCPInput{cfg: &cfg}}, queue, nil, limits, &cfg, metrics.New(), zap.NewNop(), nil)
+		close(queue)
+		var records int
+		for batch := range queue {
+			records += len(batch)
+		}
+		if records != burstSize || window.checks < 1 || window.checks > 5 {
+			t.Fatalf("TCP burst delivered %d records with %d limiter calls, want %d records and one to five calls", records, window.checks, burstSize)
+		}
+	})
+}
 
 // Before the first rate-limit tick, 256 plaintext points with a 127-record threshold make two limiter calls.
 //
