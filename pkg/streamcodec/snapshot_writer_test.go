@@ -60,13 +60,13 @@ func (w *snapshotWriter) Write(b []byte) (int, error) {
 
 func TestSnapshotWriterMatchesBufferedSnapshot(t *testing.T) {
 	for _, flags := range []byte{0, FlagZstd} {
+		e := encoder(t, Options{Flags: flags})
+		for i := range 10000 {
+			add(t, e, fmt.Sprintf("example.snapshot.%080d", i), float64(i)/8, int64(i))
+		}
+		wire := flush(t, e, nil)
 		for _, compact := range []bool{false, true} {
-			e := encoder(t, Options{Flags: flags})
-			for i := range 10000 {
-				add(t, e, fmt.Sprintf("example.snapshot.%080d", i), float64(i)/8, int64(i))
-			}
 			d := decoder(t, Options{Flags: flags, FrameSize: 4096})
-			wire := flush(t, e, nil)
 			if compact {
 				d.SetNameBinder(&testNameBinder{})
 				readBoundAll(t, d, wire, nil)

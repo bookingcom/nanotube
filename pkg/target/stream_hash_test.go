@@ -15,17 +15,26 @@ func TestStreamHashPinningDistribution(t *testing.T) {
 	const names, connections = 1_000_000, 10
 	s := streamSender{connections: make([]streamConnection, connections)}
 	other := streamSender{connections: make([]streamConnection, connections)}
-	for _, hosts := range []int{1, 3, 10, 31, 127} {
-		counts := make([]int, hosts*connections)
-		for i := range names {
-			r := &rec.RecBytes{Path: fmt.Appendf(nil, "example.application.%02d.shared.component.worker.%08d.requests", i%32, i)}
-			hash := r.PathHash()
-			index := s.connectionIndex(hash)
-			if index != other.connectionIndex(hash) || index != s.connectionIndex(r.PathHash()) {
-				t.Fatal("pinning depends on sender identity or changes on repeated lookup")
-			}
-			counts[int(jump.Hash(hash, hosts))*connections+index]++
+	hostCounts := []int{1, 3, 10, 31, 127}
+	buckets := make([][]int, len(hostCounts))
+	for i, hosts := range hostCounts {
+		buckets[i] = make([]int, hosts*connections)
+	}
+	var path []byte
+	for i := range names {
+		path = fmt.Appendf(path[:0], "example.application.%02d.shared.component.worker.%08d.requests", i%32, i)
+		r := rec.RecBytes{Path: path}
+		hash := r.PathHash()
+		index := s.connectionIndex(hash)
+		if index != other.connectionIndex(hash) || index != s.connectionIndex(r.PathHash()) {
+			t.Fatal("pinning depends on sender identity or changes on repeated lookup")
 		}
+		for i, hosts := range hostCounts {
+			buckets[i][int(jump.Hash(hash, hosts))*connections+index]++
+		}
+	}
+	for i, hosts := range hostCounts {
+		counts := buckets[i]
 		want := float64(names) / float64(len(counts))
 		chi, maxDeviation := 0.0, 0.0
 		for _, count := range counts {

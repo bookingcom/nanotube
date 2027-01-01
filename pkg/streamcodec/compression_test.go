@@ -64,6 +64,12 @@ func TestSharedScratchConcurrentRecordsAndResets(t *testing.T) {
 			}
 			defer d.Close()
 			const total = 3000
+			var inputNames [257][]byte
+			var wantNames [len(inputNames)]string
+			for i := range inputNames {
+				wantNames[i] = fmt.Sprintf("worker%d.%03d", worker, i)
+				inputNames[i] = []byte(wantNames[i])
+			}
 			seen := make([]bool, total)
 			var wire []byte
 			verify := func() error {
@@ -75,7 +81,7 @@ func TestSharedScratchConcurrentRecordsAndResets(t *testing.T) {
 				for r.Len() > 0 {
 					_, err := d.ReadFrame(r, func(_ uint32, name []byte, value float64, ts int64, _ *any) {
 						i := int(ts / 37)
-						if ts%37 != 0 || i < 0 || i >= total || seen[i] || value != float64(i)+float64(worker)/8 || string(name) != fmt.Sprintf("worker%d.%03d", worker, i%257) {
+						if ts%37 != 0 || i < 0 || i >= total || seen[i] || value != float64(i)+float64(worker)/8 || string(name) != wantNames[i%len(wantNames)] {
 							t.Error("shared scratch changed, lost or duplicated a record")
 							return
 						}
@@ -94,7 +100,7 @@ func TestSharedScratchConcurrentRecordsAndResets(t *testing.T) {
 						return
 					}
 				}
-				if err := e.Add(fmt.Appendf(nil, "worker%d.%03d", worker, i%257), float64(i)+float64(worker)/8, int64(i)*37); err != nil {
+				if err := e.Add(inputNames[i%len(inputNames)], float64(i)+float64(worker)/8, int64(i)*37); err != nil {
 					t.Error(err)
 					return
 				}

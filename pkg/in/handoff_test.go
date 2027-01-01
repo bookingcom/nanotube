@@ -513,9 +513,10 @@ func TestInputHandoffRejectsUnknownVersionBeforePause(t *testing.T) {
 }
 
 type identitySink struct {
-	mu   sync.Mutex
-	seen []bool
-	bad  bool
+	mu     sync.Mutex
+	seen   []bool
+	primed chan struct{}
+	bad    bool
 }
 
 func (s *identitySink) Point(_ uint32, name []byte, v float64, ts int64, _ *any) {
@@ -527,23 +528,60 @@ func (s *identitySink) Point(_ uint32, name []byte, v float64, ts int64, _ *any)
 		return
 	}
 	s.seen[i] = true
+	if i == len(s.seen)-2 {
+		close(s.primed)
+	}
 }
 func (s *identitySink) Reset() {}
 func (s *identitySink) Flush() {}
 
+func largeHandoffWires(t *testing.T, flags byte, names int) (wire, tail []byte) {
+	t.Helper()
+	const dictionaryBytes = 256 << 20
+	e, err := codec.NewEncoder(codec.Options{Flags: flags, DictionaryBytes: dictionaryBytes, PeerDictionaryBytes: dictionaryBytes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	wire, err = codec.AppendPreamble(nil, flags)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var name []byte
+	for i := range names {
+		name = fmt.Appendf(name[:0], "metric.%0240d", i)
+		if err := e.Add(name, float64(i), int64(100+i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wire, err = e.Flush(wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Add(fmt.Appendf(name[:0], "metric.%0240d", 0), float64(names), int64(100+names)); err != nil {
+		t.Fatal(err)
+	}
+	tail, err = e.Flush(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return wire, tail
+}
+
 func TestInputLargeHandoff(t *testing.T) {
-	for _, compact := range []bool{false, true} {
-		for _, flags := range []byte{0, codec.FlagZstd} {
+	names := 50000
+	if raw := os.Getenv("NANOTUBE_HANDOFF_STRESS_NAMES"); raw != "" {
+		var err error
+		names, err = strconv.Atoi(raw)
+		if err != nil || names < 1 || names > 800000 {
+			t.Fatal("invalid stress name count")
+		}
+	}
+	for _, flags := range []byte{0, codec.FlagZstd} {
+		wire, tail := largeHandoffWires(t, flags, names)
+		for _, compact := range []bool{false, true} {
 			t.Run(fmt.Sprintf("flags%d/compact%t", flags, compact), func(t *testing.T) {
-				names := 50000
-				if raw := os.Getenv("NANOTUBE_HANDOFF_STRESS_NAMES"); raw != "" {
-					var err error
-					names, err = strconv.Atoi(raw)
-					if err != nil || names < 1 || names > 800000 {
-						t.Fatal("invalid stress name count")
-					}
-				}
-				sink := &identitySink{seen: make([]bool, names+1)}
+				sink := &identitySink{seen: make([]bool, names+1), primed: make(chan struct{})}
 				cfg := conf.MakeDefault()
 				cfg.IncomingConnIdleTimeoutSec = 30
 				cfg.StreamInputMaxDictionaryBytes = 256 << 20
@@ -563,41 +601,21 @@ func TestInputLargeHandoff(t *testing.T) {
 				}
 				done := make(chan struct{})
 				go func() { old.Serve(l, stop); close(done) }()
+				stopOld := sync.OnceFunc(func() { close(stop); <-done })
+				defer stopOld()
 				client, err := net.Dial("tcp", l.Addr().String())
 				if err != nil {
 					t.Fatal(err)
 				}
 				defer client.Close()
-				e, _ := codec.NewEncoder(codec.Options{Flags: flags, DictionaryBytes: 256 << 20, PeerDictionaryBytes: 256 << 20})
-				defer e.Close()
-				wire, _ := codec.AppendPreamble(nil, flags)
-				for i := range names {
-					if err = e.Add([]byte(fmt.Sprintf("metric.%0240d", i)), float64(i), int64(100+i)); err != nil {
-						t.Fatal(err)
-					}
-				}
-				wire, err = e.Flush(wire)
-				if err != nil {
-					t.Fatal(err)
-				}
 				if _, err = client.Write(wire); err != nil {
 					t.Fatal(err)
 				}
-				deadline := time.Now().Add(5 * time.Second)
-				for {
-					sink.mu.Lock()
-					parsed := sink.seen[names-1]
-					sink.mu.Unlock()
-					if parsed {
-						break
-					}
-					if time.Now().After(deadline) {
-						t.Fatal("large dictionary was not primed")
-					}
-					time.Sleep(time.Millisecond)
+				select {
+				case <-sink.primed:
+				case <-time.After(5 * time.Second):
+					t.Fatal("large dictionary was not primed")
 				}
-				_ = e.Add([]byte(fmt.Sprintf("metric.%0240d", 0)), float64(names), int64(100+names))
-				tail, _ := e.Flush(nil)
 				if _, err = client.Write(tail[:len(tail)/2]); err != nil {
 					t.Fatal(err)
 				}
@@ -628,8 +646,7 @@ func TestInputLargeHandoff(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Logf("names=%d retained_dictionary_bytes=%.0f state_bytes=%d handoff_seconds=%.6f", names, retained, transferred.stateBytes, time.Since(started).Seconds())
-				close(stop)
-				<-done
+				stopOld()
 				if _, err = client.Write(tail[len(tail)/2:]); err != nil {
 					t.Fatal(err)
 				}
